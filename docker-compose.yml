@@ -1,0 +1,10 @@
+services:
+  tz-studio:
+    build: .
+    container_name: tz-studio
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+      - ./input:/app/input:ro
+    restart: unless-stopped

@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TZ Studio — Автоматизация ТЗ СКУД</title>
+  <link rel="stylesheet" href="/static/css/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-brand">
+      <span class="brand-badge">TZ Studio</span>
+      <span class="brand-sub">Автоматизация ТЗ и расстановки СКУД</span>
+    </div>
+    <div class="topbar-status" id="activeProjectBadge">Новый проект</div>
+    <div class="topbar-actions">
+      <button class="btn btn-secondary" id="btnSaveProject">Сохранить проект</button>
+      <button class="btn btn-primary" id="btnGoExport">Предпросмотр и PDF</button>
+      <button class="btn btn-accent" id="btnDownloadZip">Скачать ZIP-комплект</button>
+    </div>
+  </header>
+
+  <nav class="tabs-bar">
+    <button class="tab-btn active" data-tab="requisites">1. Реквизиты и проекты</button>
+    <button class="tab-btn" data-tab="designer">2. Проем и 2D-конструктор</button>
+    <button class="tab-btn" data-tab="cad">3. План клиента (DWG / DXF)</button>
+    <button class="tab-btn" data-tab="catalog">4. База оборудования и реквизитов</button>
+    <button class="tab-btn" data-tab="export">5. Готовый PDF и ZIP</button>
+  </nav>
+
+  <main class="main-container">
+    <!-- TAB 1: REQUISITES & SAVED PROJECTS -->
+    <section class="tab-panel active" id="tab-requisites">
+      <div class="grid-2">
+        <div class="card">
+          <h2>Наши реквизиты и составитель</h2>
+          <div class="form-row">
+            <label>Юридическое лицо / Бренд</label>
+            <select id="selectCompany"></select>
+          </div>
+          <div id="companySummaryBox" class="info-box"></div>
+          <div class="form-row">
+            <label>Составитель ТЗ (подпись в документе)</label>
+            <select id="selectAuthor"></select>
+          </div>
+          <div class="form-row checkbox-row">
+            <label>
+              <input type="checkbox" id="chkIncludeIt" checked />
+              Включать раздел «ТЗ для ИТ-специалиста»
+            </label>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Реквизиты клиента и объекта</h2>
+          <div class="form-grid">
+            <div class="form-row">
+              <label>Название проекта (внутреннее)</label>
+              <input type="text" id="projName" value="ТЗ СКУД — ООО СК АЛГА" />
+            </div>
+            <div class="form-row">
+              <label>Заказчик (полное наименование)</label>
+              <input type="text" id="clientCompany" value='ООО СК "АЛГА"' />
+            </div>
+            <div class="form-row">
+              <label>ИНН клиента</label>
+              <input type="text" id="clientInn" placeholder="Например, 5408011819" />
+            </div>
+            <div class="form-row">
+              <label>КПП клиента</label>
+              <input type="text" id="clientKpp" placeholder="Например, 540801001" />
+            </div>
+            <div class="form-row">
+              <label>Объект</label>
+              <input type="text" id="clientObject" value="Фитнес-клуб (входная группа)" />
+            </div>
+            <div class="form-row">
+              <label>Адрес объекта</label>
+              <input type="text" id="clientAddress" value="г. Казань" />
+            </div>
+            <div class="form-row">
+              <label>Договор-Счет №</label>
+              <input type="text" id="clientContract" value="Договор-Счет 408/Т" />
+            </div>
+            <div class="form-row">
+              <label>Дата Договора-Счета</label>
+              <input type="text" id="clientContractDate" value="04.09.2026" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top: 16px;">
+        <div class="card-header-row">
+          <h2>Сохранённые проекты ТЗ</h2>
+          <button class="btn btn-secondary" id="btnNewProject">Создать чистый проект</button>
+        </div>
+        <div id="savedProjectsList" class="projects-list"></div>
+      </div>
+    </section>
+
+    <!-- TAB 2: OPENING & 2D DESIGNER -->
+    <section class="tab-panel" id="tab-designer">
+      <div class="designer-layout">
+        <aside class="designer-sidebar">
+          <div class="card compact">
+            <h3>Параметры проема и автоподбор</h3>
+            <div class="form-grid-sm">
+              <div class="form-row">
+                <label>Ширина проема W (мм)</label>
+                <input type="number" id="openingWidthMm" value="3722" min="400" max="30000" />
+              </div>
+              <div class="form-row">
+                <label>Желаемое кол-во проходов</label>
+                <input type="number" id="desiredPassages" placeholder="Любое" min="1" max="12" />
+              </div>
+            </div>
+            <div class="form-row">
+              <label>Предпочтительный тип турникетов</label>
+              <select id="preferredCategory">
+                <option value="any">Любой (триподы и скоростные)</option>
+                <option value="tripod">Только тумбовые триподы</option>
+                <option value="speedgate">Только скоростные проходы</option>
+              </select>
+            </div>
+            <div class="form-grid-sm">
+              <div class="form-row">
+                <label>Устройство на ВХОД</label>
+                <select id="defaultEntryDev"></select>
+              </div>
+              <div class="form-row">
+                <label>Устройство на ВЫХОД</label>
+                <select id="defaultExitDev"></select>
+              </div>
+            </div>
+            <div class="form-row checkbox-row">
+              <label><input type="checkbox" id="reqEmergency" checked /> Требуется эвакуационный проход (≥1000–1200 мм)</label>
+            </div>
+            <div class="form-row checkbox-row">
+              <label><input type="checkbox" id="hasReception" /> Стойка ресепшн внутри проема</label>
+            </div>
+            <div class="form-grid-sm" id="receptionOptionsRow" style="display:none;">
+              <div class="form-row">
+                <label>Ширина ресепшн (мм)</label>
+                <input type="number" id="receptionWidthMm" value="1600" min="600" max="6000" />
+              </div>
+              <div class="form-row checkbox-row" style="align-self:end;">
+                <label><input type="checkbox" id="receptionNiche" checked /> Ниша под БП</label>
+              </div>
+            </div>
+            <button class="btn btn-primary full-width" id="btnSuggestLayouts">Подобрать варианты автоматически</button>
+            <div id="suggestVariantsList" class="variants-list"></div>
+          </div>
+
+          <div class="card compact" style="margin-top: 12px;">
+            <div class="card-header-row">
+              <h3>Состав линии (слева направо)</h3>
+              <button class="btn btn-sm btn-secondary" id="btnResetPreset">Алга 3722</button>
+            </div>
+            <div class="add-item-bar">
+              <select id="addCatalogSelect"></select>
+              <button class="btn btn-sm btn-primary" id="btnAddEquipment">+ Оборудование</button>
+            </div>
+            <div class="add-item-bar" style="margin-top: 6px;">
+              <button class="btn btn-sm btn-secondary" id="btnAddReception">+ Стойка ресепшн</button>
+              <button class="btn btn-sm btn-secondary" id="btnAddWallStep">+ Выступ стены</button>
+            </div>
+            <div class="form-row" style="margin-top:8px;">
+              <label>Место установки БП (текст в ТЗ)</label>
+              <input type="text" id="psuLocationNote" value="в нише под стойкой ресепшн (или месте, согласованном с Заказчиком)" />
+            </div>
+            <div id="lineupItemsContainer" class="lineup-list"></div>
+          </div>
+        </aside>
+
+        <div class="designer-main">
+          <div class="toolbar-strip card compact">
+            <label class="toggle-pill">
+              <input type="checkbox" id="chkShowCabling" checked />
+              <span>Показать расключение (кабельные линии)</span>
+            </label>
+            <div class="inline-field">
+              <span>Маркировка:</span>
+              <select id="selectTagStyle">
+                <option value="ru">Кириллица (П1, СР1.1, АП1, ПУ1)</option>
+                <option value="lat">Латиница (P.1, S.1.1, AP.1, PU.1)</option>
+              </select>
+            </div>
+            <div class="subtabs">
+              <button class="subtab-btn active" data-subtab="plan">Чертёж расстановки</button>
+              <button class="subtab-btn" data-subtab="cables">Схема кабельных линий (Рис. 1)</button>
+              <button class="subtab-btn" data-subtab="spec">Спецификация и текст ТЗ</button>
+            </div>
+          </div>
+
+          <div id="layoutWarningsBox" class="warnings-bar" style="display:none;"></div>
+          <div id="layoutMetricsBar" class="metrics-bar"></div>
+
+          <div class="viewport-card card" id="subtab-plan">
+            <div class="svg-viewport" id="planSvgViewport"></div>
+          </div>
+          <div class="viewport-card card" id="subtab-cables" style="display:none;">
+            <div class="svg-viewport" id="cablesSvgViewport"></div>
+          </div>
+          <div class="viewport-card card" id="subtab-spec" style="display:none; overflow:auto;">
+            <div id="specPreviewContent" class="spec-preview"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: CLIENT DWG / DXF OVERLAY -->
+    <section class="tab-panel" id="tab-cad">
+      <div class="designer-layout">
+        <aside class="designer-sidebar">
+          <div class="card compact">
+            <h3>Конвертер DWG ↔ DXF</h3>
+            <div id="cadConverterStatus" class="info-box">Проверка...</div>
+            <div class="form-row">
+              <label>Путь к ODA File Converter (если нужен нативный .dwg)</label>
+              <div class="inline-row">
+                <input type="text" id="odaPathInput" placeholder="Автопоиск / путь к ODAFileConverter" />
+                <button class="btn btn-sm btn-secondary" id="btnSaveOdaPath">OK</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card compact" style="margin-top: 12px;">
+            <h3>1. Загрузите план клиента</h3>
+            <input type="file" id="cadFileInput" accept=".dwg,.dxf" />
+            <div style="margin-top:8px; display:flex; flex-direction:column; gap:6px;">
+              <button class="btn btn-sm btn-secondary" id="btnLoadSampleStraight">Демо-план: прямой проем 3722 мм</button>
+              <button class="btn btn-sm btn-secondary" id="btnLoadSampleAngled">Демо-план: наклонная стена 32°</button>
+            </div>
+          </div>
+
+          <div class="card compact" style="margin-top: 12px;">
+            <h3>2. Привязка проема (2 клика)</h3>
+            <div class="form-row">
+              <label>Единицы чертежа клиента</label>
+              <select id="cadUnitScale">
+                <option value="1">Миллиметры (1 ед. = 1 мм)</option>
+                <option value="10">Сантиметры (1 ед. = 10 мм)</option>
+                <option value="1000">Метры (1 ед. = 1000 мм)</option>
+              </select>
+            </div>
+            <div class="form-row checkbox-row">
+              <label><input type="checkbox" id="chkCadSnap" checked /> Магнитная привязка к углам (Snap)</label>
+            </div>
+            <div class="form-row checkbox-row">
+              <label><input type="checkbox" id="chkCadFlipSide" /> Развернуть сторону Вход/Выход</label>
+            </div>
+            <div class="form-row checkbox-row">
+              <label><input type="checkbox" id="chkUseCadInPdf" /> Использовать этот план на листе ТЗ в PDF</label>
+            </div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:6px;">
+              <button class="btn btn-primary" id="btnPickPoints">Указать Точку А и Б</button>
+              <button class="btn btn-secondary" id="btnApplyOverlay">Наложить СКУД</button>
+            </div>
+            <div id="cadPickHint" class="info-box" style="margin-top:8px;">Загрузите DXF/DWG или выберите демо-план.</div>
+            <div id="cadDownloads" style="margin-top:8px; display:none; gap:6px; flex-wrap:wrap;"></div>
+          </div>
+
+          <div class="card compact" style="margin-top: 12px;">
+            <h3>Слои чертежа клиента</h3>
+            <div id="cadLayersList" class="layers-list"></div>
+          </div>
+        </aside>
+
+        <div class="designer-main">
+          <div class="card viewport-card">
+            <div class="card-header-row" style="margin-bottom:8px;">
+              <span>Колесо мыши — зум, перетаскивание — панорамирование, режим выбора точек — 2 клика по краям проема</span>
+              <button class="btn btn-sm btn-secondary" id="btnResetCadView">Сброс вида</button>
+            </div>
+            <div class="svg-viewport cad-canvas-wrap" id="cadSvgViewport"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: EQUIPMENT & REQUISITES DATABASE -->
+    <section class="tab-panel" id="tab-catalog">
+      <div class="card">
+        <div class="card-header-row">
+          <div class="subtabs">
+            <button class="subtab-btn active" data-cattab="equipment">Турникеты и калитки</button>
+            <button class="subtab-btn" data-cattab="devices">Устройства управления</button>
+            <button class="subtab-btn" data-cattab="companies">Наши юрлица и составители</button>
+          </div>
+          <div style="display:flex; gap:8px;">
+            <button class="btn btn-secondary" id="btnImportInputLib">Сканировать Турникеты_.dwg</button>
+            <button class="btn btn-primary" id="btnOpenImportCadModal">Импорт блоков из DWG/DXF</button>
+          </div>
+        </div>
+
+        <div id="cattab-equipment" class="cattab-body">
+          <div class="grid-catalog">
+            <div id="equipmentTableWrap"></div>
+            <div class="card compact">
+              <h3 id="eqFormTitle">Добавить / редактировать модель</h3>
+              <div id="eqDetailSvgPreview" class="detail-svg-box"></div>
+              <form id="eqForm" class="form-grid-sm">
+                <div class="form-row"><label>Код</label><input type="text" id="eqCode" required /></div>
+                <div class="form-row"><label>Бренд</label><input type="text" id="eqBrand" value="Oxgard" /></div>
+                <div class="form-row full-span"><label>Наименование</label><input type="text" id="eqName" required /></div>
+                <div class="form-row">
+                  <label>Категория</label>
+                  <select id="eqCategory">
+                    <option value="tripod">Турникет-трипод</option>
+                    <option value="speedgate">Скоростной проход</option>
+                    <option value="swing_gate">Калитка</option>
+                    <option value="antipanic_barrier">Секция антипаника</option>
+                    <option value="railing">Ограждение</option>
+                  </select>
+                </div>
+                <div class="form-row">
+                  <label>Топология</label>
+                  <select id="eqTopology">
+                    <option value="standalone">Одиночное устройство</option>
+                    <option value="corridor_pedestals">Коридор из N+1 тумб</option>
+                  </select>
+                </div>
+                <div class="form-row"><label>Длина тумбы Y (мм)</label><input type="number" id="eqBodyLen" value="1000" /></div>
+                <div class="form-row"><label>Ширина тумбы X (мм)</label><input type="number" id="eqBodyWid" value="280" /></div>
+                <div class="form-row"><label>Ширина прохода/планки (мм)</label><input type="number" id="eqPassWid" value="500" /></div>
+                <div class="form-row"><label>Общая ширина X (мм)</label><input type="number" id="eqTotWid" value="780" /></div>
+                <div class="form-row">
+                  <label>Питание</label>
+                  <select id="eqPowerType">
+                    <option value="230v_internal">230В в корпус</option>
+                    <option value="12v_external">12В от внешнего БП</option>
+                    <option value="24v_external">24В от внешнего БП</option>
+                    <option value="12v_ups_nc">12В от ББП (АПС NC)</option>
+                    <option value="none">Без питания</option>
+                  </select>
+                </div>
+                <div class="form-row"><label>Модель БП</label><input type="text" id="eqPsuName" placeholder="Напр. Блок питания 12V 10A" /></div>
+                <div class="form-row full-span">
+                  <label>Отверстия ввода кабелей JSON: [{"id":"in_1","x_mm":0,"y_mm":0,"diameter_mm":20}]</label>
+                  <textarea id="eqEntriesJson" rows="2">[{"id":"in_1","x_mm":0,"y_mm":0,"diameter_mm":20,"max_cables":4,"label":"Центр. ввод"}]</textarea>
+                </div>
+                <div class="form-row full-span">
+                  <label>Текст ТЗ (питание и монтаж)</label>
+                  <textarea id="eqTzNotes" rows="2"></textarea>
+                </div>
+                <button type="submit" class="btn btn-primary full-span">Сохранить модель в БД</button>
+              </form>
+            </div>
+          </div>
+        </div>
+
+        <div id="cattab-devices" class="cattab-body" style="display:none;">
+          <div class="grid-catalog">
+            <div id="devicesTableWrap"></div>
+            <div class="card compact">
+              <h3>Добавить устройство управления</h3>
+              <form id="devForm" class="form-grid-sm">
+                <div class="form-row"><label>Код</label><input type="text" id="devCode" required /></div>
+                <div class="form-row">
+                  <label>Тип</label>
+                  <select id="devType">
+                    <option value="face_tablet">Планшет Face ID</option>
+                    <option value="qr_rfid_reader">Терминал QR+RFID</option>
+                    <option value="wireless_remote">Беспроводной пульт</option>
+                    <option value="wired_remote">Проводной пульт</option>
+                    <option value="card_collector">Картоприемник</option>
+                    <option value="controller">Контроллер</option>
+                  </select>
+                </div>
+                <div class="form-row full-span"><label>Наименование</label><input type="text" id="devName" required /></div>
+                <div class="form-row full-span"><label>Кабель (если требуется)</label><input type="text" id="devCableType" value="UTP Cat.5e" /></div>
+                <div class="form-row full-span"><label>Примечание в ТЗ</label><textarea id="devNotes" rows="2"></textarea></div>
+                <button type="submit" class="btn btn-primary full-span">Сохранить устройство</button>
+              </form>
+            </div>
+          </div>
+        </div>
+
+        <div id="cattab-companies" class="cattab-body" style="display:none;">
+          <div class="grid-2">
+            <div class="card compact">
+              <h3>Наши юридические лица</h3>
+              <div id="companiesListWrap"></div>
+              <form id="compForm" class="form-grid-sm" style="margin-top:12px;">
+                <div class="form-row"><label>Код</label><input type="text" id="compCode" placeholder="NEW_FIRM" required /></div>
+                <div class="form-row"><label>Бренд</label><input type="text" id="compBrand" required /></div>
+                <div class="form-row full-span"><label>Полное юр. название</label><input type="text" id="compLegal" required /></div>
+                <div class="form-row"><label>Телефон</label><input type="text" id="compPhone" /></div>
+                <div class="form-row"><label>Email техподдержки</label><input type="text" id="compEmail" /></div>
+                <button type="submit" class="btn btn-primary full-span">Сохранить юрлицо</button>
+              </form>
+            </div>
+            <div class="card compact">
+              <h3>Составители ТЗ</h3>
+              <div id="authorsListWrap"></div>
+              <form id="authorForm" class="form-grid-sm" style="margin-top:12px;">
+                <div class="form-row full-span"><label>ФИО составителя</label><input type="text" id="authName" required /></div>
+                <div class="form-row"><label>Телефон</label><input type="text" id="authPhone" value="+7 (495) 150-21-52" /></div>
+                <div class="form-row"><label>Доб. №</label><input type="text" id="authExt" /></div>
+                <div class="form-row full-span"><label>Email</label><input type="text" id="authEmail" /></div>
+                <button type="submit" class="btn btn-primary full-span">Добавить составителя</button>
+              </form>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: PDF PREVIEW & ZIP EXPORT -->
+    <section class="tab-panel" id="tab-export">
+      <div class="card">
+        <div class="card-header-row">
+          <h2>Готовый комплект документации для клиента</h2>
+          <div style="display:flex; gap:8px;">
+            <button class="btn btn-secondary" id="btnRefreshPdf">Обновить PDF</button>
+            <button class="btn btn-primary" id="btnDownloadPdf">Скачать PDF</button>
+            <button class="btn btn-secondary" id="btnDownloadDxf">Скачать DXF</button>
+            <button class="btn btn-accent" id="btnDownloadZip2">Скачать полный ZIP-комплект</button>
+          </div>
+        </div>
+        <iframe id="pdfPreviewFrame" class="pdf-frame" title="Предпросмотр ТЗ PDF"></iframe>
+      </div>
+    </section>
+  </main>
+
+  <!-- CAD Block Import Modal -->
+  <div id="importCadModal" class="modal" style="display:none;">
+    <div class="modal-card">
+      <div class="card-header-row">
+        <h3>Импорт блоков оборудования из DWG / DXF</h3>
+        <button class="btn btn-sm btn-secondary" id="btnCloseImportModal">Закрыть</button>
+      </div>
+      <input type="file" id="importLibFileInput" accept=".dwg,.dxf" />
+      <div id="importLibResults" class="variants-list" style="margin-top:12px; max-height:360px; overflow:auto;"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script type="module" src="/static/js/app.js"></script>
+</body>
+</html>
