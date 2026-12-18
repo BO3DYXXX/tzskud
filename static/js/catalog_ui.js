@@ -177,6 +177,14 @@ export function initCatalogUi(state, notify, onCatalogChanged) {
     notify("Составитель добавлен");
   };
 
+  function escAttr(val) {
+    return String(val ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/"/g, "&quot;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+  }
+
   function showImportedBlocks(blocks) {
     importResults.innerHTML = "";
     if (!blocks || blocks.length === 0) {
@@ -184,31 +192,94 @@ export function initCatalogUi(state, notify, onCatalogChanged) {
       return;
     }
     blocks.forEach((b) => {
+      const bw = b.body_width_mm ?? b.width_mm;
+      const bl = b.body_length_mm ?? b.length_mm;
+      const tw = b.total_width_mm ?? bw;
+      const pw = b.passage_width_mm ?? 500;
+      const entriesCount = (b.cable_entries || []).length;
+      const holesCount = (b.mount_holes || []).length;
+
       const card = document.createElement("div");
       card.className = "variant-card";
+      card.style.cursor = "default";
       card.innerHTML = `
-        <div class="variant-title">${b.block_name} (${b.width_mm} × ${b.length_mm} мм)</div>
-        <div class="variant-meta">Категория: ${b.category} | Вводов кабеля: ${b.cable_entries.length} | Крепежных отв.: ${b.mount_holes.length}</div>
-        <button class="btn btn-sm btn-primary" style="margin-top:6px;">Добавить в БД как ${b.suggested_code}</button>
+        <div style="display:flex; gap:12px; align-items:flex-start;">
+          <div class="cad-import-thumb" style="flex:0 0 180px; background:#fff; border:1px solid #e2e8f0; border-radius:6px; padding:4px; display:flex; align-items:center; justify-content:center; min-height:110px;">
+            ${b.preview_svg || '<span style="color:#94a3b8;font-size:11px;">Нет превью</span>'}
+          </div>
+          <div style="flex:1; min-width:0;">
+            <div class="variant-title" style="margin-bottom:4px;">${escAttr(b.block_name)}</div>
+            <div class="variant-meta" style="margin-bottom:8px;">
+              корпус: ${bw}×${bl} мм · габарит: ${tw} мм · проход: ${pw} мм · вводы / отв.: ${entriesCount} / ${holesCount}
+            </div>
+            <div class="form-grid-sm">
+              <div class="form-row" style="margin-bottom:4px;">
+                <label>Название</label>
+                <input type="text" data-field="name" value="${escAttr(b.name)}" />
+              </div>
+              <div class="form-row" style="margin-bottom:4px;">
+                <label>Код</label>
+                <input type="text" data-field="code" value="${escAttr(b.suggested_code)}" />
+              </div>
+              <div class="form-row" style="margin-bottom:4px;">
+                <label>Бренд</label>
+                <input type="text" data-field="brand" value="CAD Import" />
+              </div>
+              <div class="form-row" style="margin-bottom:4px;">
+                <label>Категория</label>
+                <select data-field="category">
+                  <option value="tripod">Турникет-трипод</option>
+                  <option value="speedgate">Скоростной проход</option>
+                  <option value="swing_gate">Калитка</option>
+                  <option value="antipanic_barrier">Секция антипаника</option>
+                  <option value="railing">Ограждение</option>
+                </select>
+              </div>
+            </div>
+            <button class="btn btn-sm btn-primary" style="margin-top:6px;">Добавить в БД</button>
+          </div>
+        </div>
       `;
-      card.querySelector("button").onclick = async () => {
-        await api.saveEquipment({
-          code: b.suggested_code,
-          name: b.name,
-          brand: "CAD Import",
-          category: b.category,
-          topology: "standalone",
-          shape: "custom_cad",
-          body_length_mm: b.length_mm,
-          body_width_mm: b.width_mm,
-          passage_width_mm: 500,
-          total_width_mm: b.width_mm,
-          cable_entries: b.cable_entries,
-          mount_holes: b.mount_holes,
-          custom_contour: b.custom_contour,
-        });
-        await onCatalogChanged();
-        notify(`Блок ${b.block_name} импортирован в базу!`);
+
+      const thumbSvg = card.querySelector(".cad-import-thumb svg");
+      if (thumbSvg) {
+        thumbSvg.style.width = "100%";
+        thumbSvg.style.height = "auto";
+        thumbSvg.style.maxHeight = "140px";
+        thumbSvg.style.display = "block";
+      }
+
+      const catSelect = card.querySelector('[data-field="category"]');
+      catSelect.value = b.category || "tripod";
+
+      card.querySelector("button").onclick = async (ev) => {
+        ev.stopPropagation();
+        try {
+          const editedName = card.querySelector('[data-field="name"]').value.trim() || b.name;
+          const editedCode = card.querySelector('[data-field="code"]').value.trim().toUpperCase() || b.suggested_code;
+          const editedBrand = card.querySelector('[data-field="brand"]').value.trim() || "CAD Import";
+          const editedCat = catSelect.value || b.category;
+
+          await api.saveEquipment({
+            code: editedCode,
+            name: editedName,
+            brand: editedBrand,
+            category: editedCat,
+            topology: b.topology || "standalone",
+            shape: b.shape || "custom_cad",
+            body_length_mm: bl,
+            body_width_mm: bw,
+            passage_width_mm: pw,
+            total_width_mm: tw,
+            cable_entries: b.cable_entries || [],
+            mount_holes: b.mount_holes || [],
+            custom_contour: b.custom_contour || null,
+          });
+          await onCatalogChanged();
+          notify(`Блок ${b.block_name} добавлен в БД как ${editedCode}`);
+        } catch (err) {
+          notify(err.message, true);
+        }
       };
       importResults.appendChild(card);
     });

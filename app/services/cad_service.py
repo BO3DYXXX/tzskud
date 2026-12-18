@@ -54,15 +54,21 @@ def _rotate_translate(x: float, y: float, scale: float, theta: float, tx: float,
 def _draw_pedestal_in_block(blk: Any, ped: PedestalInstance) -> None:
     w = ped.width_mm
     l = ped.length_mm
+    sx = -1.0 if getattr(ped, "mirror_x", False) else 1.0
     if ped.shape == "custom_cad" and ped.custom_contour:
         cc = ped.custom_contour
+        for x1, y1, x2, y2 in cc.get("detail_lines", []):
+            blk.add_line((sx * x1, y1), (sx * x2, y2), dxfattribs={"layer": "UNIVERSE_ANCHORS"})
+        for poly in cc.get("detail_polylines", []):
+            if len(poly) >= 2:
+                blk.add_lwpolyline([(sx * p[0], p[1]) for p in poly], dxfattribs={"layer": "UNIVERSE_ANCHORS"})
         for x1, y1, x2, y2 in cc.get("lines", []):
-            blk.add_line((x1, y1), (x2, y2), dxfattribs={"layer": "UNIVERSE_SKUD"})
+            blk.add_line((sx * x1, y1), (sx * x2, y2), dxfattribs={"layer": "UNIVERSE_SKUD"})
         for poly in cc.get("polylines", []):
             if len(poly) >= 2:
-                blk.add_lwpolyline([(p[0], p[1]) for p in poly], dxfattribs={"layer": "UNIVERSE_SKUD"})
+                blk.add_lwpolyline([(sx * p[0], p[1]) for p in poly], dxfattribs={"layer": "UNIVERSE_SKUD"})
         for cx, cy, r in cc.get("circles", []):
-            blk.add_circle((cx, cy), r, dxfattribs={"layer": "UNIVERSE_SKUD"})
+            blk.add_circle((cx * sx, cy), r, dxfattribs={"layer": "UNIVERSE_SKUD"})
     elif ped.shape == "round_column":
         blk.add_circle((0, 0), w / 2.0, dxfattribs={"layer": "UNIVERSE_SKUD"})
         blk.add_circle((0, 0), w * 0.36, dxfattribs={"layer": "UNIVERSE_ANCHORS"})
@@ -85,12 +91,34 @@ def _draw_pedestal_in_block(blk: Any, ped: PedestalInstance) -> None:
     for mh in ped.mount_holes:
         lx = mh["x_mm"] - ped.cx_mm
         ly = mh["y_mm"] - ped.cy_mm
-        blk.add_circle((lx, ly), max(6.0, mh["diameter_mm"] / 2.0), dxfattribs={"layer": "UNIVERSE_ANCHORS"})
+        d = float(mh.get("diameter_mm", 14.0))
+        r = max(4.5, d / 2.0)
+        slot_len = float(mh.get("slot_length_mm") or 0.0)
+        if slot_len > d + 0.5:
+            slot_dir = mh.get("slot_dir")
+            is_horiz = (slot_dir == "x") if slot_dir in ("x", "y") else (slot_len >= 40.0)
+            if is_horiz:
+                half_dx = max(slot_len / 2.0 - r, 0.5)
+                blk.add_line((lx - half_dx, ly + r), (lx + half_dx, ly + r), dxfattribs={"layer": "UNIVERSE_ANCHORS"})
+                blk.add_line((lx - half_dx, ly - r), (lx + half_dx, ly - r), dxfattribs={"layer": "UNIVERSE_ANCHORS"})
+                blk.add_arc((lx - half_dx, ly), r, 90, 270, dxfattribs={"layer": "UNIVERSE_ANCHORS"})
+                blk.add_arc((lx + half_dx, ly), r, 270, 90, dxfattribs={"layer": "UNIVERSE_ANCHORS"})
+            else:
+                half_dy = max(slot_len / 2.0 - r, 0.5)
+                blk.add_line((lx - r, ly - half_dy), (lx - r, ly + half_dy), dxfattribs={"layer": "UNIVERSE_ANCHORS"})
+                blk.add_line((lx + r, ly - half_dy), (lx + r, ly + half_dy), dxfattribs={"layer": "UNIVERSE_ANCHORS"})
+                blk.add_arc((lx, ly + half_dy), r, 0, 180, dxfattribs={"layer": "UNIVERSE_ANCHORS"})
+                blk.add_arc((lx, ly - half_dy), r, 180, 360, dxfattribs={"layer": "UNIVERSE_ANCHORS"})
+        else:
+            blk.add_circle((lx, ly), r, dxfattribs={"layer": "UNIVERSE_ANCHORS"})
 
     for ce in ped.cable_entries:
         lx = ce["x_mm"] - ped.cx_mm
         ly = ce["y_mm"] - ped.cy_mm
-        blk.add_circle((lx, ly), max(8.0, ce["diameter_mm"] / 2.0), dxfattribs={"layer": "UNIVERSE_CABLES"})
+        er = max(6.5, float(ce.get("diameter_mm", 20.0)) / 2.0)
+        blk.add_circle((lx, ly), er, dxfattribs={"layer": "UNIVERSE_CABLES"})
+        blk.add_line((lx - er - 4.0, ly), (lx + er + 4.0, ly), dxfattribs={"layer": "UNIVERSE_CABLES"})
+        blk.add_line((lx, ly - er - 4.0), (lx, ly + er + 4.0), dxfattribs={"layer": "UNIVERSE_CABLES"})
 
 
 def _write_scene_into_msp(
@@ -138,7 +166,9 @@ def _write_scene_into_msp(
             continue
 
         for ped in u.pedestals:
-            bname = f"TZ_{ped.catalog_code}_{ped.shape}".replace(" ", "_")[:30]
+            variant = getattr(ped, "variant", "L")
+            safe_code = ped.catalog_code.replace(" ", "_")[:24]
+            bname = f"TZ_{safe_code}_{variant}"
             if bname not in doc.blocks and bname not in created_blocks:
                 blk = doc.blocks.new(name=bname)
                 _draw_pedestal_in_block(blk, ped)
@@ -188,12 +218,18 @@ def _write_scene_into_msp(
 
     # Optional cable routes
     if scene.show_cabling and scene.cable_routes:
+        labels_by_pt: dict[tuple[float, float], list[str]] = {}
         for rt in scene.cable_routes:
             pts = [xf(px, py) for px, py in rt["points"]]
             msp.add_lwpolyline(pts, dxfattribs={"layer": "UNIVERSE_CABLES"})
-            tx, ty = xf(rt["end_x"], rt["end_y"] + 45.0)
+            key = (round(float(rt["end_x"]), 1), round(float(rt["end_y"]), 1))
+            tags = labels_by_pt.setdefault(key, [])
+            if rt["tag"] not in tags:
+                tags.append(rt["tag"])
+        for (ex, ey), tags in labels_by_pt.items():
+            tx, ty = xf(ex, ey + 45.0)
             msp.add_text(
-                rt["tag"],
+                ", ".join(tags),
                 height=35.0 * scale,
                 dxfattribs={"layer": "UNIVERSE_CABLES", "style": "TZ_TEXT", "rotation": math.degrees(theta)},
             ).set_placement((tx, ty))

@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 from typing import Optional
 
-from app.config import load_settings
+from app.config import BASE_DIR, load_settings
 
 
 def _find_oda_executable() -> Optional[str]:
@@ -53,8 +53,63 @@ def _find_oda_executable() -> Optional[str]:
     return None
 
 
+def _resolve_libredwg_tool(name: str) -> Optional[str]:
+    """Locate a LibreDWG CLI binary across env var, bundled tools, PATH, and standard Unix bins."""
+    exe_names = (f"{name}.exe", name) if platform.system() == "Windows" else (name, f"{name}.exe")
+
+    search_dirs: list[Path] = []
+    env_dir = os.environ.get("LIBREDWG_DIR", "").strip()
+    if env_dir:
+        search_dirs.append(Path(env_dir))
+    search_dirs.append(BASE_DIR / "tools" / "libredwg")
+
+    for directory in search_dirs:
+        for exe_name in exe_names:
+            candidate = directory / exe_name
+            if candidate.is_file():
+                return str(candidate)
+
+    in_path = shutil.which(name)
+    if in_path:
+        return in_path
+
+    for sys_candidate in (Path(f"/usr/local/bin/{name}"), Path(f"/usr/bin/{name}")):
+        if sys_candidate.is_file():
+            return str(sys_candidate)
+
+    return None
+
+
 def _find_libredwg() -> tuple[Optional[str], Optional[str]]:
-    return shutil.which("dwg2dxf"), shutil.which("dxf2dwg")
+    return _resolve_libredwg_tool("dwg2dxf"), _resolve_libredwg_tool("dxf2dwg")
+
+
+def _run_libredwg(
+    tool: str,
+    src_path: Path,
+    dst_path: Path,
+    in_suffix: str,
+    out_suffix: str,
+) -> tuple[bool, subprocess.CompletedProcess[str]]:
+    """Invoke a LibreDWG binary with ASCII-only staged paths so non-ASCII filenames/warnings succeed."""
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        tmp_dir_path = Path(tmp_dir)
+        staged_in = tmp_dir_path / f"input{in_suffix}"
+        staged_out = tmp_dir_path / f"output{out_suffix}"
+        shutil.copy2(src_path, staged_in)
+        cmd = [tool, "-y", "-o", str(staged_out), str(staged_in)]
+        res = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=120,
+        )
+        if staged_out.exists() and staged_out.stat().st_size > 0:
+            shutil.copy2(staged_out, dst_path)
+            return True, res
+        return False, res
 
 
 def get_converter_status() -> dict:
@@ -102,16 +157,15 @@ def convert_dwg_to_dxf(dwg_path: Path, out_dir: Path) -> Path:
                 "1",
                 dwg_path.name,
             ]
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+            res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
             if target_dxf.exists():
                 return target_dxf
             raise RuntimeError(f"ODA File Converter завершился с ошибкой: {res.stderr or res.stdout}")
 
     dwg2dxf, _ = _find_libredwg()
     if dwg2dxf:
-        cmd = [dwg2dxf, "-o", str(target_dxf), str(dwg_path)]
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
-        if target_dxf.exists():
+        ok, res = _run_libredwg(dwg2dxf, dwg_path, target_dxf, dwg_path.suffix.lower() or ".dwg", ".dxf")
+        if ok:
             return target_dxf
         raise RuntimeError(f"LibreDWG dwg2dxf ошибка: {res.stderr or res.stdout}")
 
@@ -147,15 +201,14 @@ def convert_dxf_to_dwg(dxf_path: Path, out_dir: Path) -> Optional[Path]:
                 "1",
                 dxf_path.name,
             ]
-            subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+            subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
             if target_dwg.exists():
                 return target_dwg
 
     _, dxf2dwg = _find_libredwg()
     if dxf2dwg:
-        cmd = [dxf2dwg, "-o", str(target_dwg), str(dxf_path)]
-        subprocess.run(cmd, capture_output=True, text=True, timeout=120)
-        if target_dwg.exists():
+        ok, _ = _run_libredwg(dxf2dwg, dxf_path, target_dwg, dxf_path.suffix.lower() or ".dxf", ".dwg")
+        if ok:
             return target_dwg
 
     return None

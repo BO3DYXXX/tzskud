@@ -1,10 +1,20 @@
+name: tz-studio
+
 services:
   tz-studio:
     build: .
     container_name: tz-studio
     ports:
-      - "8000:8000"
+      - "${TZ_STUDIO_PORT:-8000}:8000"
+    environment:
+      - TZ_STUDIO_DATA_DIR=/app/data
     volumes:
       - ./data:/app/data
       - ./input:/app/input:ro
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/cad/status"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

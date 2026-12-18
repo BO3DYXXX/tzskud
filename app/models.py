@@ -20,6 +20,7 @@ class MountHole(BaseModel):
     y_mm: float
     diameter_mm: float = 14.0
     slot_length_mm: float = 0.0
+    slot_dir: str = ""
 
 
 class TurnstileGateModel(BaseModel):

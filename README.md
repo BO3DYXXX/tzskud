@@ -25,11 +25,22 @@ chmod +x start.sh
 ./start.sh
 ```
 
-### Docker (одинаково на Windows / macOS / Linux)
+### Docker с встроенным LibreDWG (Windows / macOS / Linux)
+Контейнер собирается в 2 этапа и уже включает скомпилированный **LibreDWG 0.15** (`dwg2dxf` / `dxf2dwg`), поэтому чтение и экспорт `.dwg` работают «из коробки» без установки ODA File Converter:
+
 ```bash
-docker compose up --build
+docker compose up -d --build
 ```
-После запуска откройте в браузере: `http://127.0.0.1:8000`
+
+- Локальный доступ: `http://127.0.0.1:8000` (порт можно переопределить через переменную `TZ_STUDIO_PORT`, по умолчанию `8000`).
+- Доступ по локальной сети (LAN): `http://<IP>:8000`, где `<IP>` — адрес хоста в вашей сети.
+- Проверка готовности DWG-бэкенда: откройте `http://127.0.0.1:8000/api/cad/status` и убедитесь, что в ответе присутствует `"backend": "libredwg"` (а также `"dwg_read_supported": true` и `"dwg_write_supported": true`).
+- Данные приложения сохраняются в `./data`, входные чертежи можно монтировать в `./input`.
+
+Остановка контейнера:
+```bash
+docker compose down
+```
 
 ---
 

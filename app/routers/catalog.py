@@ -86,6 +86,29 @@ def api_delete_device(code: str) -> dict[str, bool]:
     return {"deleted": True}
 
 
+def _block_to_equipment_payload(b: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "code": b["suggested_code"],
+        "name": b["name"],
+        "brand": "CAD Import",
+        "category": b["category"],
+        "topology": b.get("topology", "standalone"),
+        "shape": b.get("shape", "custom_cad"),
+        "body_length_mm": b["body_length_mm"],
+        "body_width_mm": b["body_width_mm"],
+        "passage_width_mm": b.get("passage_width_mm", 500.0),
+        "total_width_mm": b["total_width_mm"],
+        "cable_entries": b.get("cable_entries", []),
+        "mount_holes": b.get("mount_holes", []),
+        "custom_contour": b.get("custom_contour"),
+    }
+
+
+def _attach_preview_svgs(blocks: list[dict[str, Any]]) -> None:
+    for b in blocks:
+        b["preview_svg"] = build_equipment_detail_svg(_block_to_equipment_payload(b))
+
+
 @router.post("/import-cad")
 async def api_import_cad_blocks(file: UploadFile = File(...), auto_save: bool = False) -> dict[str, Any]:
     suffix = Path(file.filename or "library.dxf").suffix.lower()
@@ -102,24 +125,12 @@ async def api_import_cad_blocks(file: UploadFile = File(...), auto_save: bool = 
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
+    _attach_preview_svgs(blocks)
+
     imported_codes: list[str] = []
     if auto_save:
         for b in blocks:
-            saved = upsert_equipment({
-                "code": b["suggested_code"],
-                "name": b["name"],
-                "brand": "CAD Import",
-                "category": b["category"],
-                "topology": "standalone",
-                "shape": "custom_cad",
-                "body_length_mm": b["length_mm"],
-                "body_width_mm": b["width_mm"],
-                "passage_width_mm": 500.0,
-                "total_width_mm": b["width_mm"],
-                "cable_entries": b["cable_entries"],
-                "mount_holes": b["mount_holes"],
-                "custom_contour": b["custom_contour"],
-            })
+            saved = upsert_equipment(_block_to_equipment_payload(b))
             imported_codes.append(saved["code"])
 
     return {"blocks": blocks, "imported_codes": imported_codes}
@@ -139,4 +150,5 @@ def api_import_input_library() -> dict[str, Any]:
         blocks = extract_blocks_from_cad(target)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    _attach_preview_svgs(blocks)
     return {"source": str(target), "blocks": blocks}

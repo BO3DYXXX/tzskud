@@ -41,6 +41,8 @@ class PedestalInstance:
     entry_devices: list[str] = field(default_factory=list)
     exit_devices: list[str] = field(default_factory=list)
     is_gate_post: bool = False
+    mirror_x: bool = False
+    variant: str = "L"
 
 
 @dataclass
@@ -173,6 +175,9 @@ def build_plan_scene(
         )
 
         # Build pedestals, barrier leaves, and swing arcs
+        cc = eq.get("custom_contour")
+        has_cad_leaves = bool(cc and cc.get("has_leaves"))
+
         if eq["topology"] == "corridor_pedestals":
             lanes = max(1, int(item.lanes or 1))
             total_passages += lanes
@@ -191,43 +196,103 @@ def build_plan_scene(
                     ped_entries = list(item.entry_devices)
                     ped_exits = list(item.exit_devices)
 
+                is_center = 0 < p_i < lanes
+                is_right_outer = p_i == lanes
+                contour_ovr = ((cc.get("center_variant") if cc else None) or cc) if is_center else cc
+                mirror_flag = is_right_outer
+                var_code = "C" if is_center else ("R" if is_right_outer else "L")
+
                 unit.pedestals.append(
                     _make_pedestal(
-                        ped_label, idx, eq, ped_cx, cy, bw, length, ped_entries, ped_exits
+                        ped_label,
+                        idx,
+                        eq,
+                        ped_cx,
+                        cy,
+                        bw,
+                        length,
+                        ped_entries,
+                        ped_exits,
+                        mirror_x=mirror_flag,
+                        variant=var_code,
+                        contour_override=contour_ovr,
                     )
                 )
                 if p_i < lanes:
                     lane_x0 = x_start + bw + p_i * (bw + pw)
                     lane_cx = lane_x0 + pw / 2.0
                     unit.passage_centers_x.append(lane_cx)
-                    wing = min(pw * 0.47, 350.0)
-                    unit.barrier_leaves.append({
-                        "x1": lane_x0, "y1": cy, "x2": lane_x0 + wing, "y2": cy, "thickness": 20.0
-                    })
-                    unit.barrier_leaves.append({
-                        "x1": lane_x0 + pw - wing, "y1": cy, "x2": lane_x0 + pw, "y2": cy, "thickness": 20.0
-                    })
+                    if not has_cad_leaves:
+                        wing = min(pw * 0.47, 350.0)
+                        unit.barrier_leaves.append({
+                            "x1": lane_x0, "y1": cy, "x2": lane_x0 + wing, "y2": cy, "thickness": 20.0
+                        })
+                        unit.barrier_leaves.append({
+                            "x1": lane_x0 + pw - wing, "y1": cy, "x2": lane_x0 + pw, "y2": cy, "thickness": 20.0
+                        })
 
         elif cat == "tripod":
-            total_passages += 1
             bw = float(eq["body_width_mm"])
             pw = float(eq["passage_width_mm"])
-            if item.swing_hinge == "right":
-                ped_cx = x_end - bw / 2.0
-                arm_x1, arm_x2 = x_start, x_end - bw
-                pass_cx = x_start + pw / 2.0
+            if cc and cc.get("pedestal_centered"):
+                total_passages += 2
+                ped_cx = (x_start + x_end) / 2.0
+                unit.pedestals.append(
+                    _make_pedestal(
+                        tag,
+                        idx,
+                        eq,
+                        ped_cx,
+                        cy,
+                        bw,
+                        length,
+                        item.entry_devices,
+                        item.exit_devices,
+                        mirror_x=False,
+                        variant="C",
+                    )
+                )
+                unit.passage_centers_x.extend([x_start + pw / 2.0, x_end - pw / 2.0])
+                if not has_cad_leaves:
+                    unit.barrier_leaves.append({
+                        "x1": x_start, "y1": cy, "x2": ped_cx - bw / 2.0, "y2": cy, "thickness": 32.0
+                    })
+                    unit.barrier_leaves.append({
+                        "x1": ped_cx + bw / 2.0, "y1": cy, "x2": x_end, "y2": cy, "thickness": 32.0
+                    })
             else:
-                ped_cx = x_start + bw / 2.0
-                arm_x1, arm_x2 = x_start + bw, x_end
-                pass_cx = x_start + bw + pw / 2.0
+                total_passages += 1
+                mirror_flag = item.swing_hinge == "right"
+                var_code = "R" if mirror_flag else "L"
+                if mirror_flag:
+                    ped_cx = x_end - bw / 2.0
+                    arm_x1, arm_x2 = x_start, x_end - bw
+                    pass_cx = x_start + pw / 2.0
+                else:
+                    ped_cx = x_start + bw / 2.0
+                    arm_x1, arm_x2 = x_start + bw, x_end
+                    pass_cx = x_start + bw + pw / 2.0
 
-            unit.pedestals.append(
-                _make_pedestal(tag, idx, eq, ped_cx, cy, bw, length, item.entry_devices, item.exit_devices)
-            )
-            unit.passage_centers_x.append(pass_cx)
-            unit.barrier_leaves.append({
-                "x1": arm_x1, "y1": cy, "x2": arm_x2, "y2": cy, "thickness": 32.0
-            })
+                unit.pedestals.append(
+                    _make_pedestal(
+                        tag,
+                        idx,
+                        eq,
+                        ped_cx,
+                        cy,
+                        bw,
+                        length,
+                        item.entry_devices,
+                        item.exit_devices,
+                        mirror_x=mirror_flag,
+                        variant=var_code,
+                    )
+                )
+                unit.passage_centers_x.append(pass_cx)
+                if not has_cad_leaves:
+                    unit.barrier_leaves.append({
+                        "x1": arm_x1, "y1": cy, "x2": arm_x2, "y2": cy, "thickness": 32.0
+                    })
 
         elif cat in ("swing_gate", "antipanic_barrier"):
             total_passages += 1
@@ -236,7 +301,9 @@ def build_plan_scene(
             clear_w = float(eq.get("emergency_clear_width_mm") or eq["passage_width_mm"])
             total_clear_exit_mm = max(total_clear_exit_mm, clear_w)
 
-            if item.swing_hinge == "right":
+            mirror_flag = item.swing_hinge == "right"
+            var_code = "R" if mirror_flag else "L"
+            if mirror_flag:
                 hinge_cx = x_end - bw / 2.0
                 opp_cx = x_start + bw / 2.0
                 leaf_x1 = hinge_cx - bw / 2.0
@@ -248,9 +315,22 @@ def build_plan_scene(
                 leaf_x2 = x_end - (bw if cat == "antipanic_barrier" else 0.0)
 
             unit.pedestals.append(
-                _make_pedestal(tag, idx, eq, hinge_cx, cy, bw, length, item.entry_devices, item.exit_devices, is_gate_post=True)
+                _make_pedestal(
+                    tag,
+                    idx,
+                    eq,
+                    hinge_cx,
+                    cy,
+                    bw,
+                    length,
+                    item.entry_devices,
+                    item.exit_devices,
+                    is_gate_post=True,
+                    mirror_x=mirror_flag,
+                    variant=var_code,
+                )
             )
-            if cat == "antipanic_barrier":
+            if cat == "antipanic_barrier" and not has_cad_leaves:
                 # Second magnetic lock post (without cable entry)
                 lock_eq = dict(eq)
                 lock_eq["cable_entries"] = []
@@ -259,9 +339,10 @@ def build_plan_scene(
                     _make_pedestal(f"{tag}.2", idx, lock_eq, opp_cx, cy, bw * 0.8, length * 0.8, [], [], is_gate_post=True)
                 )
 
-            unit.barrier_leaves.append({
-                "x1": leaf_x1, "y1": cy, "x2": leaf_x2, "y2": cy, "thickness": 28.0
-            })
+            if not has_cad_leaves:
+                unit.barrier_leaves.append({
+                    "x1": leaf_x1, "y1": cy, "x2": leaf_x2, "y2": cy, "thickness": 28.0
+                })
             unit.passage_centers_x.append((x_start + x_end) / 2.0)
 
             # Swing arc(s)
@@ -351,24 +432,32 @@ def _make_pedestal(
     entry_devices: list[str],
     exit_devices: list[str],
     is_gate_post: bool = False,
+    mirror_x: bool = False,
+    variant: str = "L",
+    contour_override: dict[str, Any] | None = None,
 ) -> PedestalInstance:
+    sx = -1.0 if mirror_x else 1.0
     entries = []
     for ce in eq.get("cable_entries", []):
         entries.append({
             "id": ce["id"],
-            "x_mm": cx + float(ce["x_mm"]),
+            "x_mm": cx + sx * float(ce["x_mm"]),
             "y_mm": cy + float(ce["y_mm"]),
             "diameter_mm": float(ce.get("diameter_mm", 20.0)),
             "label": ce.get("label", ""),
         })
     holes = []
     for mh in eq.get("mount_holes", []):
-        holes.append({
-            "x_mm": cx + float(mh["x_mm"]),
+        hole = {
+            "x_mm": cx + sx * float(mh["x_mm"]),
             "y_mm": cy + float(mh["y_mm"]),
             "diameter_mm": float(mh.get("diameter_mm", 14.0)),
             "slot_length_mm": float(mh.get("slot_length_mm", 0.0)),
-        })
+        }
+        if "slot_dir" in mh:
+            hole["slot_dir"] = mh["slot_dir"]
+        holes.append(hole)
+    custom_contour = contour_override if contour_override is not None else eq.get("custom_contour")
     return PedestalInstance(
         label=label,
         item_index=item_idx,
@@ -380,10 +469,12 @@ def _make_pedestal(
         length_mm=length,
         cable_entries=entries,
         mount_holes=holes,
-        custom_contour=eq.get("custom_contour"),
+        custom_contour=custom_contour,
         entry_devices=list(entry_devices),
         exit_devices=list(exit_devices),
         is_gate_post=is_gate_post,
+        mirror_x=mirror_x,
+        variant=variant,
     )
 
 
@@ -435,42 +526,129 @@ def _build_dimensions(opening_w: float, units: list[PlacedUnitGeometry], right_g
     return dims
 
 
+def _render_contour_svg(
+    parts: list[str],
+    cc: dict[str, Any],
+    cx: float,
+    cy: float,
+    sx: float = 1.0,
+    fill: str = "#F8FAFC",
+    scale: float = 1.0,
+) -> None:
+    """Render CAD contour primitives centered at (cx, cy) with optional X mirroring and uniform scaling."""
+    for poly in cc.get("fill_polygons", []):
+        if poly:
+            pts = " ".join(f"{cx + sx * px * scale:.1f},{cy - py * scale:.1f}" for px, py in poly)
+            parts.append(f'<polygon points="{pts}" fill="{fill}" stroke="none"/>')
+    for x1, y1, x2, y2 in cc.get("detail_lines", []):
+        parts.append(
+            f'<line x1="{cx + sx * x1 * scale:.1f}" y1="{cy - y1 * scale:.1f}" '
+            f'x2="{cx + sx * x2 * scale:.1f}" y2="{cy - y2 * scale:.1f}" stroke="#475569" stroke-width="1.2"/>'
+        )
+    for poly in cc.get("detail_polylines", []):
+        if poly:
+            pts = " ".join(f"{cx + sx * px * scale:.1f},{cy - py * scale:.1f}" for px, py in poly)
+            parts.append(f'<polyline points="{pts}" fill="none" stroke="#475569" stroke-width="1.2"/>')
+    for poly in cc.get("polylines", []):
+        if poly:
+            pts = " ".join(f"{cx + sx * px * scale:.1f},{cy - py * scale:.1f}" for px, py in poly)
+            parts.append(f'<polyline points="{pts}" fill="none" stroke="#0F172A" stroke-width="1.8"/>')
+    for x1, y1, x2, y2 in cc.get("lines", []):
+        parts.append(
+            f'<line x1="{cx + sx * x1 * scale:.1f}" y1="{cy - y1 * scale:.1f}" '
+            f'x2="{cx + sx * x2 * scale:.1f}" y2="{cy - y2 * scale:.1f}" stroke="#0F172A" stroke-width="1.8"/>'
+        )
+    for ccx, ccy, cr in cc.get("circles", []):
+        parts.append(
+            f'<circle cx="{cx + sx * ccx * scale:.1f}" cy="{cy - ccy * scale:.1f}" '
+            f'r="{cr * scale:.1f}" fill="none" stroke="#0F172A" stroke-width="1.6"/>'
+        )
+
+
+def _render_hole_svg(
+    parts: list[str],
+    mh: dict[str, Any],
+    cx: float,
+    cy: float,
+    sx: float = 1.0,
+    scale: float = 1.0,
+    stroke_w: float = 1.8,
+) -> None:
+    """Render a round or slotted mounting hole at (cx + sx*x*scale, cy - y*scale)."""
+    hx = cx + sx * float(mh["x_mm"]) * scale
+    hy = cy - float(mh["y_mm"]) * scale
+    d = float(mh.get("diameter_mm", 14.0))
+    hr = max(3.5, d / 2.0) * scale
+    slot = float(mh.get("slot_length_mm", 0.0))
+    if slot > 0:
+        slot_dir = mh.get("slot_dir")
+        is_horiz = (slot_dir == "x") if slot_dir in ("x", "y") else (slot >= 40.0)
+        slot_scaled = max(d, slot) * scale
+        sw = max(hr * 2.0, slot_scaled) if is_horiz else hr * 2.0
+        sh = hr * 2.0 if is_horiz else max(hr * 2.0, slot_scaled)
+        parts.append(
+            f'<rect x="{hx - sw / 2.0:.1f}" y="{hy - sh / 2.0:.1f}" width="{sw:.1f}" height="{sh:.1f}" '
+            f'rx="{hr:.1f}" fill="#FFFFFF" stroke="#475569" stroke-width="{stroke_w:.1f}"/>'
+        )
+    else:
+        parts.append(f'<circle cx="{hx:.1f}" cy="{hy:.1f}" r="{hr:.1f}" fill="#FFFFFF" stroke="#475569" stroke-width="{stroke_w:.1f}"/>')
+
+
+def _render_cable_entry_svg(
+    parts: list[str],
+    ce: dict[str, Any],
+    cx: float,
+    cy: float,
+    sx: float = 1.0,
+    scale: float = 1.0,
+    with_leader: bool = False,
+) -> None:
+    """Render a cable entry port with crosshair and optional leader callout."""
+    ex = cx + sx * float(ce["x_mm"]) * scale
+    ey = cy - float(ce["y_mm"]) * scale
+    d = float(ce.get("diameter_mm", 20.0))
+    er = max(5.5, d / 2.0) * scale
+    parts.append(f'<circle cx="{ex:.1f}" cy="{ey:.1f}" r="{er:.1f}" fill="#FEE2E2" stroke="#DC2626" stroke-width="2.2"/>')
+    parts.append(f'<line x1="{ex - er - 5:.1f}" y1="{ey:.1f}" x2="{ex + er + 5:.1f}" y2="{ey:.1f}" stroke="#DC2626" stroke-width="1.2"/>')
+    parts.append(f'<line x1="{ex:.1f}" y1="{ey - er - 5:.1f}" x2="{ex:.1f}" y2="{ey + er + 5:.1f}" stroke="#DC2626" stroke-width="1.2"/>')
+    if with_leader:
+        parts.append(f'<polyline points="{ex:.1f},{ey:.1f} {ex + 45:.1f},{ey - 45:.1f} {ex + 170:.1f},{ey - 45:.1f}" fill="none" stroke="#DC2626" stroke-width="1.4"/>')
+        parts.append(f'<text x="{ex + 50:.1f}" y="{ey - 52:.1f}" font-family="Arial, Liberation Sans, sans-serif" font-size="24" font-weight="700" fill="#DC2626">Ввод кабеля Ø{d:g}</text>')
+
+
 def build_equipment_detail_svg(eq: dict[str, Any]) -> str:
     """Generate a crisp technical SVG drawing showing dimensions, anchor holes, and cable entries."""
     bw = float(eq["body_width_mm"])
     bl = float(eq["body_length_mm"])
     tw = float(eq["total_width_mm"])
     pw = float(eq["passage_width_mm"])
+    cc = eq.get("custom_contour")
+    has_cad_leaves = bool(cc and cc.get("has_leaves"))
+    is_centered = bool(cc and cc.get("pedestal_centered"))
+    is_corridor = eq["topology"] == "corridor_pedestals"
+    is_gate = eq["category"] in ("swing_gate", "antipanic_barrier")
 
     pad = 140.0
-    scene_w = max(tw, bw) + pad * 2
-    scene_h = bl + pad * 2
-    cx = pad + bw / 2.0
-    cy = pad + bl / 2.0
+    top_extra = 280.0 if is_gate else 0.0
+    scene_w = (2 * bw + pw + pad * 2) if is_corridor else (max(tw, bw) + pad * 2)
+    scene_h = bl + pad * 2 + top_extra
+    cx = (pad + max(tw, bw) / 2.0) if is_centered else (pad + bw / 2.0)
+    cy = pad + top_extra + bl / 2.0
 
-    # Render pedestal(s)
-    parts: list[str] = []
-    parts.append(
+    parts: list[str] = [
         f'<rect x="0" y="0" width="{scene_w:.1f}" height="{scene_h:.1f}" fill="#FFFFFF"/>'
-    )
+    ]
 
     # Pedestal contour
-    if eq["shape"] == "round_column":
+    if cc:
+        _render_contour_svg(parts, cc, cx, cy, sx=1.0, fill="#F8FAFC")
+    elif eq["shape"] == "round_column":
         r = bw / 2.0
         parts.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{r:.1f}" fill="#F8FAFC" stroke="#1E293B" stroke-width="2"/>')
         parts.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{r * 0.72:.1f}" fill="none" stroke="#64748B" stroke-width="1" stroke-dasharray="6,4"/>')
     elif eq["shape"] == "oval":
         rx = bw / 2.0
         parts.append(f'<rect x="{cx - rx:.1f}" y="{cy - bl / 2.0:.1f}" width="{bw:.1f}" height="{bl:.1f}" rx="{rx:.1f}" ry="{rx:.1f}" fill="#F8FAFC" stroke="#1E293B" stroke-width="2"/>')
-    elif eq["shape"] == "custom_cad" and eq.get("custom_contour"):
-        cc = eq["custom_contour"]
-        for x1, y1, x2, y2 in cc.get("lines", []):
-            parts.append(f'<line x1="{cx + x1:.1f}" y1="{cy - y1:.1f}" x2="{cx + x2:.1f}" y2="{cy - y2:.1f}" stroke="#1E293B" stroke-width="1.6"/>')
-        for poly in cc.get("polylines", []):
-            pts = " ".join(f"{cx + px:.1f},{cy - py:.1f}" for px, py in poly)
-            parts.append(f'<polyline points="{pts}" fill="none" stroke="#1E293B" stroke-width="1.6"/>')
-        for ccx, ccy, cr in cc.get("circles", []):
-            parts.append(f'<circle cx="{cx + ccx:.1f}" cy="{cy - ccy:.1f}" r="{cr:.1f}" fill="none" stroke="#1E293B" stroke-width="1.4"/>')
     else:
         ch = min(22.0, bw * 0.12)
         x0, x1 = cx - bw / 2.0, cx + bw / 2.0
@@ -478,51 +656,151 @@ def build_equipment_detail_svg(eq: dict[str, Any]) -> str:
         d = f"M {x0 + ch},{y0} L {x1 - ch},{y0} L {x1},{y0 + ch} L {x1},{y1 - ch} L {x1 - ch},{y1} L {x0 + ch},{y1} L {x0},{y1 - ch} L {x0},{y0 + ch} Z"
         parts.append(f'<path d="{d}" fill="#F8FAFC" stroke="#1E293B" stroke-width="2"/>')
 
-    # Second post for corridor or antipanic barrier
-    if eq["topology"] == "corridor_pedestals":
+    # Second post for corridor or fallback wing/arm
+    if is_corridor:
         cx2 = cx + bw + pw
-        rx = bw / 2.0
-        parts.append(f'<rect x="{cx2 - rx:.1f}" y="{cy - bl / 2.0:.1f}" width="{bw:.1f}" height="{bl:.1f}" rx="{rx:.1f}" ry="{rx:.1f}" fill="#F8FAFC" stroke="#1E293B" stroke-width="2"/>')
-        parts.append(f'<line x1="{cx + rx:.1f}" y1="{cy:.1f}" x2="{cx + rx + pw * 0.45:.1f}" y2="{cy:.1f}" stroke="#0F172A" stroke-width="8"/>')
-        parts.append(f'<line x1="{cx2 - rx - pw * 0.45:.1f}" y1="{cy:.1f}" x2="{cx2 - rx:.1f}" y2="{cy:.1f}" stroke="#0F172A" stroke-width="8"/>')
-    elif tw > bw + 20:
-        # Arm or gate leaf
+        if cc:
+            _render_contour_svg(parts, cc, cx2, cy, sx=-1.0, fill="#F8FAFC")
+        else:
+            rx = bw / 2.0
+            parts.append(f'<rect x="{cx2 - rx:.1f}" y="{cy - bl / 2.0:.1f}" width="{bw:.1f}" height="{bl:.1f}" rx="{rx:.1f}" ry="{rx:.1f}" fill="#F8FAFC" stroke="#1E293B" stroke-width="2"/>')
+        if not has_cad_leaves:
+            rx = bw / 2.0
+            parts.append(f'<line x1="{cx + rx:.1f}" y1="{cy:.1f}" x2="{cx + rx + pw * 0.45:.1f}" y2="{cy:.1f}" stroke="#0F172A" stroke-width="8"/>')
+            parts.append(f'<line x1="{cx2 - rx - pw * 0.45:.1f}" y1="{cy:.1f}" x2="{cx2 - rx:.1f}" y2="{cy:.1f}" stroke="#0F172A" stroke-width="8"/>')
+    elif not has_cad_leaves and tw > bw + 20:
         parts.append(f'<rect x="{cx + bw / 2.0:.1f}" y="{cy - 12:.1f}" width="{tw - bw:.1f}" height="24" rx="4" fill="#E2E8F0" stroke="#1E293B" stroke-width="1.6"/>')
 
-    # Mount holes (gray)
-    for mh in eq.get("mount_holes", []):
-        hx = cx + float(mh["x_mm"])
-        hy = cy - float(mh["y_mm"])
-        hr = max(6.0, float(mh.get("diameter_mm", 14.0)) / 2.0)
-        parts.append(f'<circle cx="{hx:.1f}" cy="{hy:.1f}" r="{hr:.1f}" fill="#FFFFFF" stroke="#475569" stroke-width="2"/>')
+    # Mount holes & cable entries on primary pedestal
+    holes = eq.get("mount_holes", [])
+    entries = eq.get("cable_entries", [])
+    for mh in holes:
+        _render_hole_svg(parts, mh, cx, cy, sx=1.0)
+    for idx, ce in enumerate(entries):
+        _render_cable_entry_svg(parts, ce, cx, cy, sx=1.0, with_leader=(idx == 0))
 
-    # Cable entries (red highlighted)
-    for idx, ce in enumerate(eq.get("cable_entries", [])):
-        ex = cx + float(ce["x_mm"])
-        ey = cy - float(ce["y_mm"])
-        er = max(8.0, float(ce.get("diameter_mm", 20.0)) / 2.0)
-        parts.append(f'<circle cx="{ex:.1f}" cy="{ey:.1f}" r="{er:.1f}" fill="#FEE2E2" stroke="#DC2626" stroke-width="2.5"/>')
-        parts.append(f'<line x1="{ex - er - 6:.1f}" y1="{ey:.1f}" x2="{ex + er + 6:.1f}" y2="{ey:.1f}" stroke="#DC2626" stroke-width="1.2"/>')
-        parts.append(f'<line x1="{ex:.1f}" y1="{ey - er - 6:.1f}" x2="{ex:.1f}" y2="{ey + er + 6:.1f}" stroke="#DC2626" stroke-width="1.2"/>')
-        if idx == 0:
-            parts.append(f'<polyline points="{ex:.1f},{ey:.1f} {ex + 45:.1f},{ey - 45:.1f} {ex + 170:.1f},{ey - 45:.1f}" fill="none" stroke="#DC2626" stroke-width="1.4"/>')
-            parts.append(f'<text x="{ex + 50:.1f}" y="{ey - 52:.1f}" font-family="Arial, Liberation Sans, sans-serif" font-size="24" font-weight="700" fill="#DC2626">Ввод кабеля Ø{float(ce.get("diameter_mm", 20)):g}</text>')
+    # Mirrored mount holes & cable entries on right corridor pedestal
+    if is_corridor:
+        cx2 = cx + bw + pw
+        for mh in holes:
+            _render_hole_svg(parts, mh, cx2, cy, sx=-1.0)
+        for ce in entries:
+            _render_cable_entry_svg(parts, ce, cx2, cy, sx=-1.0, with_leader=False)
+
+    # Zoomed post flange callout for gates
+    if is_gate:
+        zoom_r = 150.0
+        zx = pad + tw * 0.58
+        zy = top_extra * 0.55 + 30.0
+        zoom_scale = max(1.3, min(2.4, (zoom_r * 0.84) / max(bw / 2.0, 40.0)))
+
+        # Dashed leader from top of primary post to callout circle edge
+        dx = zx - cx
+        dy = zy - (cy - bw / 2.0)
+        dist = math.hypot(dx, dy) or 1.0
+        lx2 = zx - dx / dist * zoom_r
+        ly2 = zy - dy / dist * zoom_r
+        parts.append(
+            f'<line x1="{cx:.1f}" y1="{cy - bw / 2.0:.1f}" x2="{lx2:.1f}" y2="{ly2:.1f}" '
+            f'stroke="#2563EB" stroke-width="1.6" stroke-dasharray="6,4"/>'
+        )
+
+        parts.append(
+            f'<defs><clipPath id="flangeZoomClip">'
+            f'<circle cx="{zx:.1f}" cy="{zy:.1f}" r="{zoom_r:.1f}"/>'
+            f'</clipPath></defs>'
+        )
+        parts.append(f'<circle cx="{zx:.1f}" cy="{zy:.1f}" r="{zoom_r:.1f}" fill="#FFFFFF" stroke="none"/>')
+        parts.append('<g clip-path="url(#flangeZoomClip)">')
+
+        post_lim = bw * 0.65
+        if cc:
+            post_cc = {
+                "fill_polygons": [
+                    p for p in cc.get("fill_polygons", [])
+                    if p and all(abs(px) <= post_lim and abs(py) <= post_lim for px, py in p)
+                ],
+                "detail_lines": [
+                    ln for ln in cc.get("detail_lines", [])
+                    if abs(ln[0]) <= post_lim and abs(ln[1]) <= post_lim and abs(ln[2]) <= post_lim and abs(ln[3]) <= post_lim
+                ],
+                "detail_polylines": [
+                    p for p in cc.get("detail_polylines", [])
+                    if p and all(abs(px) <= post_lim and abs(py) <= post_lim for px, py in p)
+                ],
+                "polylines": [
+                    p for p in cc.get("polylines", [])
+                    if p and all(abs(px) <= post_lim and abs(py) <= post_lim for px, py in p)
+                ],
+                "lines": [
+                    ln for ln in cc.get("lines", [])
+                    if abs(ln[0]) <= post_lim and abs(ln[1]) <= post_lim and abs(ln[2]) <= post_lim and abs(ln[3]) <= post_lim
+                ],
+                "circles": [
+                    c for c in cc.get("circles", [])
+                    if abs(c[0]) <= post_lim and abs(c[1]) <= post_lim
+                ],
+            }
+            _render_contour_svg(parts, post_cc, zx, zy, sx=1.0, fill="#F8FAFC", scale=zoom_scale)
+        elif eq["shape"] == "round_column":
+            zr = (bw / 2.0) * zoom_scale
+            parts.append(f'<circle cx="{zx:.1f}" cy="{zy:.1f}" r="{zr:.1f}" fill="#F8FAFC" stroke="#0F172A" stroke-width="1.8"/>')
+        else:
+            zw = bw * zoom_scale
+            zl = bl * zoom_scale
+            parts.append(f'<rect x="{zx - zw / 2.0:.1f}" y="{zy - zl / 2.0:.1f}" width="{zw:.1f}" height="{zl:.1f}" rx="8" fill="#F8FAFC" stroke="#0F172A" stroke-width="1.8"/>')
+
+        post_holes = [
+            mh for mh in holes
+            if abs(float(mh["x_mm"])) <= post_lim and abs(float(mh["y_mm"])) <= post_lim
+        ]
+        bolt_rs = [
+            math.hypot(float(mh["x_mm"]), float(mh["y_mm"]))
+            for mh in post_holes
+            if math.hypot(float(mh["x_mm"]), float(mh["y_mm"])) > 1.0
+        ]
+        if bolt_rs:
+            bolt_r = (sum(bolt_rs) / len(bolt_rs)) * zoom_scale
+            parts.append(
+                f'<circle cx="{zx:.1f}" cy="{zy:.1f}" r="{bolt_r:.1f}" '
+                f'fill="none" stroke="#64748B" stroke-width="1.4" stroke-dasharray="6,4"/>'
+            )
+
+        for mh in post_holes:
+            _render_hole_svg(parts, mh, zx, zy, sx=1.0, scale=zoom_scale, stroke_w=2.0)
+
+        for ce in entries:
+            if abs(float(ce["x_mm"])) <= post_lim and abs(float(ce["y_mm"])) <= post_lim:
+                _render_cable_entry_svg(parts, ce, zx, zy, sx=1.0, scale=zoom_scale, with_leader=False)
+
+        parts.append("</g>")
+        parts.append(f'<circle cx="{zx:.1f}" cy="{zy:.1f}" r="{zoom_r:.1f}" fill="none" stroke="#2563EB" stroke-width="2.2"/>')
+
+        shown_holes = post_holes if post_holes else holes
+        hole_d = float(shown_holes[0].get("diameter_mm", 14.0)) if shown_holes else 14.0
+        parts.append(
+            f'<text x="{zx:.1f}" y="{zy + zoom_r + 26:.1f}" text-anchor="middle" '
+            f'font-family="Arial, Liberation Sans, sans-serif" font-size="22" font-weight="700" fill="#1E40AF">'
+            f'Узел крепления стойки (Ø{bw:.0f} мм, {len(shown_holes)} отв. Ø{hole_d:g})</text>'
+        )
 
     # Overall dimensions
-    dim_y = pad + bl + 65.0
-    dim_w = max(tw, bw + pw) if eq["topology"] != "corridor_pedestals" else (2 * bw + pw)
+    y_top = pad + top_extra
+    y_bot = y_top + bl
+    dim_y = y_bot + 65.0
+    dim_w = (2 * bw + pw) if is_corridor else max(tw, bw + pw)
     x_left = pad
     x_right = pad + dim_w
-    parts.append(f'<line x1="{x_left:.1f}" y1="{pad + bl:.1f}" x2="{x_left:.1f}" y2="{dim_y + 15:.1f}" stroke="#DC2626" stroke-width="1.4"/>')
+    parts.append(f'<line x1="{x_left:.1f}" y1="{y_bot:.1f}" x2="{x_left:.1f}" y2="{dim_y + 15:.1f}" stroke="#DC2626" stroke-width="1.4"/>')
     parts.append(f'<line x1="{x_right:.1f}" y1="{cy:.1f}" x2="{x_right:.1f}" y2="{dim_y + 15:.1f}" stroke="#DC2626" stroke-width="1.4"/>')
     parts.append(f'<line x1="{x_left:.1f}" y1="{dim_y:.1f}" x2="{x_right:.1f}" y2="{dim_y:.1f}" stroke="#DC2626" stroke-width="1.8"/>')
     parts.append(f'<text x="{(x_left + x_right) / 2.0:.1f}" y="{dim_y - 10:.1f}" text-anchor="middle" font-family="Arial, Liberation Sans, sans-serif" font-size="30" font-weight="700" fill="#DC2626">{dim_w:.0f} мм</text>')
 
     # Length dimension on left
     dim_x = pad - 60.0
-    parts.append(f'<line x1="{dim_x:.1f}" y1="{pad:.1f}" x2="{pad:.1f}" y2="{pad:.1f}" stroke="#2563EB" stroke-width="1.4"/>')
-    parts.append(f'<line x1="{dim_x:.1f}" y1="{pad + bl:.1f}" x2="{pad:.1f}" y2="{pad + bl:.1f}" stroke="#2563EB" stroke-width="1.4"/>')
-    parts.append(f'<line x1="{dim_x + 15:.1f}" y1="{pad:.1f}" x2="{dim_x + 15:.1f}" y2="{pad + bl:.1f}" stroke="#2563EB" stroke-width="1.8"/>')
+    parts.append(f'<line x1="{dim_x:.1f}" y1="{y_top:.1f}" x2="{pad:.1f}" y2="{y_top:.1f}" stroke="#2563EB" stroke-width="1.4"/>')
+    parts.append(f'<line x1="{dim_x:.1f}" y1="{y_bot:.1f}" x2="{pad:.1f}" y2="{y_bot:.1f}" stroke="#2563EB" stroke-width="1.4"/>')
+    parts.append(f'<line x1="{dim_x + 15:.1f}" y1="{y_top:.1f}" x2="{dim_x + 15:.1f}" y2="{y_bot:.1f}" stroke="#2563EB" stroke-width="1.8"/>')
     parts.append(f'<text x="{dim_x:.1f}" y="{cy:.1f}" text-anchor="middle" transform="rotate(-90 {dim_x:.1f} {cy:.1f})" font-family="Arial, Liberation Sans, sans-serif" font-size="28" font-weight="700" fill="#2563EB">{bl:.0f} мм</text>')
 
     return (

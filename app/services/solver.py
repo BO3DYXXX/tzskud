@@ -60,11 +60,12 @@ def _fill_zone(
     # 1. Standalone tripods (+ optional emergency gate/antipanic)
     tripods = [m for m in models_turnstiles if m["topology"] == "standalone"]
     for tr in tripods:
+        passages_per_unit = 2 if (tr.get("custom_contour") or {}).get("pedestal_centered") else 1
         for em in emerg_options:
             for count in range(1, 5):
                 if desired_passages is not None:
-                    total_p = count + (1 if em else 0)
-                    if total_p != desired_passages and not (em is None and count == desired_passages):
+                    total_p = count * passages_per_unit + (1 if em else 0)
+                    if total_p != desired_passages and not (em is None and count * passages_per_unit == desired_passages):
                         continue
 
                 items: list[PlacedItem] = []
